@@ -6,10 +6,10 @@
 
 #define MP3_HEADER_SIZE 10
 #define ID3_HEADER_SIZE 10
+#define FRAME_HEADER_SIZE 4
 #define TRUE 1
 #define KILOBYTE 1024
-
-#define DEBUG_PAUSE int* E; scanf("%p",E);
+#define BITRATE_INDEX_V1_L3 {32,40,48,56,64,80,96,112,128,160,192,224,256,320}
 
 enum MpegVersion {
   v1 = 3,
@@ -25,7 +25,7 @@ enum MpegLayer  {
   l1 = 3,
 };
 
-int BITRATE_V1_L1[] = {0,32,64,96,128,160,192,224,256,288,320,352,384,416, 448, -1};
+//int BITRATE_V1_L1[] = {0,32,64,96,128,160,192,224,256,288,320,352,384,416, 448, -1};
 typedef struct  {
   int length;
   char *data;
@@ -38,6 +38,22 @@ typedef struct  {
   char name[5];
 
 }TAG;
+
+typedef struct  {
+  int headerStart;
+  int bitrate;
+  int sampleRate;
+  int dataStart;
+  int frameSize;
+  int nextFrame;
+  enum MpegVersion version;
+  enum MpegLayer layer;
+  bool protect;
+  bool padding;
+} FRAME;
+
+
+
 typedef struct  {
   void* data;
 
@@ -85,6 +101,119 @@ int cmpBytes(void* a, void* b, int bytes) {
   }
   return(1);
 }
+int findFrame(FILE*fptr, int start) {
+  int readData;
+  uint8_t fileBuffer[KILOBYTE];
+  fseek(fptr, start, SEEK_SET);
+  readData = fread(fileBuffer, sizeof(uint8_t), KILOBYTE, fptr);
+  int i = 0;
+  while(TRUE) {
+    if(i + 2 >= KILOBYTE) {
+      i = 0;
+      int sub = 2;
+      fileBuffer[0] = fileBuffer[i];
+      if (i + 1 < fileBuffer[i]) {
+        sub = 2;
+        fileBuffer[0] = fileBuffer[i];
+        fileBuffer[0+1] = fileBuffer[i+1];
+      }
+      readData = fread(fileBuffer + sub, sizeof(uint8_t), KILOBYTE - sub, fptr);
+    }
+
+    if (fileBuffer[i] == 0xFF) {
+      if((fileBuffer[i + 1] & 0b11110000) == 0b11110000) {
+        break;
+      }
+    }
+    else  {
+    }
+    i+=1;
+  }
+  return(ftell(fptr) - KILOBYTE + i);
+}
+void readFrameHeader(FILE *fptr,FRAME *frame, int headerStart)  {
+  uint8_t fileBuffer[KILOBYTE];
+  frame->headerStart = headerStart;
+  fseek(fptr, headerStart, SEEK_SET);
+  fread(fileBuffer, sizeof(uint8_t), KILOBYTE, fptr);
+  
+  enum MpegVersion version = fileBuffer[1] >> 3 & 0b00000011;
+  enum MpegLayer layer = fileBuffer[1] >> 1 & 0b00000011;
+  bool protect = fileBuffer[1] & 0b00000001;
+  bool padding = (fileBuffer[2]>> 1) & 0b00000001;
+  
+  frame->version = version;
+  frame->layer = layer;
+  frame->protect = protect;
+  frame->padding = padding;
+  frame->dataStart = FRAME_HEADER_SIZE + headerStart;
+
+  int bitrate;
+  if (fileBuffer[1] >> 4 == 0)  {
+    bitrate = -1;
+  }
+
+  else if (version == v1) {
+    int bitrateIndexL2[14] = {32,48,56,64,80,96,112,128,160,192,224,256,320,384};
+    int bitrateIndexL3[14] = {32,40,48,56,64,80,96,112,128,160,192,224,256,320};
+    
+    switch(layer) {
+      
+      case l1:
+        bitrate = (fileBuffer[2] >> 4 - 1) * 32;
+        break;
+      case l2:
+        bitrate = bitrateIndexL2[(fileBuffer[2] >> 4) - 1];
+        break;
+      case l3:
+        bitrate = bitrateIndexL3[(fileBuffer[2] >> 4) - 1];
+        break;
+      
+    }
+  }
+  else if(version == v2)  {
+    printf("V2 Used");
+    //TODO Confirm Version 2 correct;
+    if (layer = l1)  {
+      32 + ((fileBuffer[1] >> 4) - 1) * 8;
+    }
+    else  {
+      0 + ((fileBuffer[1] >> 4)) * 8;
+    }
+  }
+  bitrate = bitrate * 1000;
+  frame->bitrate = bitrate;
+
+  
+  int sampleRateIndexV1[4] = {44100,48000,32000,0};
+  int sampleRateIndexV2[4] = {22050,24000,16000,0};
+  int sampleRate;
+  if (version == v1) {
+    sampleRate = sampleRateIndexV1[(fileBuffer[2] >> 2) & 0b00000011];
+  }
+  else  {
+    sampleRate = sampleRateIndexV2[(fileBuffer[2] >> 2) & 0b00000011];
+  }
+  
+  frame->sampleRate = sampleRate;
+  printf("Version: %d\n", 4-version);
+  printf("Layer: %d\n", 4-layer);
+  printf("Bitrate: %d\n", bitrate);
+  printf("SampleRate: %d\n", sampleRate);
+  int frameSize;
+  if (layer == l1) {
+    frameSize = (12 * bitrate / sampleRate + padding);
+  }
+  else  {
+    frameSize = 144 * bitrate / sampleRate + padding;
+  }
+  printf("FrameSize: %d\n", frameSize);
+  frame->frameSize = frameSize;
+  frame->nextFrame = frameSize + FRAME_HEADER_SIZE + headerStart;
+  return;
+}
+
+
 void readTag(FILE *fptr,TAG *tag, int headerStart) {
   fseek(fptr, headerStart, SEEK_SET);
   tag->headerStart = headerStart;
@@ -97,7 +226,7 @@ void readTag(FILE *fptr,TAG *tag, int headerStart) {
   uint32_t sizeB = (uint8_t)frameHeader[5];
   uint32_t sizeC = (uint8_t)frameHeader[6];
   uint32_t sizeD = (uint8_t)frameHeader[7];
-  printf("A: %d, B: %d, C: %d, D: %d;",sizeA,sizeB,sizeC,sizeD);
+  //printf("A: %d, B: %d, C: %d, D: %d;",sizeA,sizeB,sizeC,sizeD);
   tag->frameSize = sizeA << 24 | sizeB << 16 | sizeC << 8 | sizeD;
   printf("Size of Frame is %d\n", tag->frameSize);
 
@@ -178,8 +307,11 @@ void readMp3(char *fileName)  {
 
   TAG tag;
   uint64_t sum;
+  //Read Tags
   for(int i = 0; i < 12; i+=1)  {
+    //Read Next Tag
     readTag(fptr,&tag, headerStart);
+    // Get Sum Check
     sum = fSHA1(fptr,tag.dataStart,tag.frameSize);
     fwrite(&(tag.name[0]),sizeof(char), 5, bFile);
     fwrite(&sum,sizeof(uint64_t), 1, bFile);
@@ -188,11 +320,13 @@ void readMp3(char *fileName)  {
     fputc('\n',bFile);
     headerStart = tag.nextTag;
   }
-  
-
-
-
+  fseek(bFile,0,SEEK_SET);
+  char C[8] = "Hi Jack\0";
+  fwrite(C, sizeof(char), 7, bFile);
   fclose(bFile);
+
+
+  //Save Cover Image
   FILE *img = fopen("img.jpg","wb");
   fseek(fptr, tag.dataStart, SEEK_SET);
   char readBuffer[KILOBYTE];
@@ -206,86 +340,20 @@ void readMp3(char *fileName)  {
   fread(readBuffer, sizeof(char),left,fptr);
   fwrite(readBuffer,sizeof(char), left, img);
   fclose(img);
-  printf("End is %d \n", tag.nextTag);
-  uint8_t read;
-  fseek(fptr, tag.nextTag, SEEK_SET);
-  fread(&read, sizeof(uint8_t), 1, fptr);
-  int location;
-  while(1) {
-    if (read == 0xFF) {
-      fread(&read, sizeof(uint8_t), 1, fptr);
-      if(read & 0b11100000 == 0b11100000) {
-        location = ftell(fptr) - 1;
-        printf("MusicFrame At \"%x\"\n",ftell(fptr));
-        break;
-      }
-    }
-    else  {
-      fread(&read, sizeof(uint8_t), 1, fptr);
-    }
-  }
-  int readData;
-  uint8_t fileBuffer[KILOBYTE];
-  fseek(fptr, tag.nextTag, SEEK_SET);
-  readData = fread(fileBuffer, sizeof(uint8_t), KILOBYTE, fptr);
-  int i = 0;
-  while(TRUE) {
-    if(i + 2 >= KILOBYTE) {
-      i = 0;
-      int sub = 1;
-      fileBuffer[0] = fileBuffer[i];
-      if (i + 1 < fileBuffer[i]) {
-        sub = 2;
-        fileBuffer[1] = fileBuffer[i+1];
-      }
-      readData = fread(fileBuffer + sub, sizeof(uint8_t), KILOBYTE - sub, fptr);
-    }
+  printf("End is %x \n", tag.nextTag);
+  
 
-    if (fileBuffer[i] == 0xFF) {
-      if(fileBuffer[i + 1] & 0b11100000 == 0b11100000) {
-        //fseek(fptr, ftell(fptr) - KILOBYTE + i, SEEK_SET);
-        fseek(fptr, location, SEEK_SET);
-        fread(fileBuffer, sizeof(uint8_t), KILOBYTE, fptr);
-        printf("MusicFrame At \"%x\"\n",ftell(fptr));
-        enum MpegVersion version = fileBuffer[0] >> 3 & 0b00000011;
-        enum MpegLayer layer = fileBuffer[0] >> 1 & 0b00000011;
-        bool protect = fileBuffer[0] & 0b00000001;
-        int bitrate;
-        if (fileBuffer[1] >> 4 == 0)  {
-          bitrate = -1;
-        }
+  FRAME frame;
+  
+  headerStart = findFrame(fptr,tag.nextTag);
+  readFrameHeader(fptr,&frame,headerStart);
 
-        else if (version == v1) {
-          int slope;
-          switch(layer) {
-            case l1:
-              slope = 32;
-              break;
-            case l2:
-              slope = 16;
-            case l3:
-              slope = 8;
-          }
-          bitrate = 32 + ((fileBuffer[1] >> 4) - 1) * slope ;
-        }
-        else if(version == v2)  {
-          if (layer = l1)  {
-            32 + ((fileBuffer[1] >> 4) - 1) * 8;
-          }
-          else  {
-            0 + ((fileBuffer[1] >> 4)) * 8;
-          }
-        }
-        printf("Version: %d\n", version);
-        printf("Layer: %d\n", layer);
-        printf("Bitrate: %d\n", bitrate);
-        break;
-      }
-    }
-    else  {
-    }
-    i+=1;
-  }
+
+  printf("\n\n");
+  headerStart = findFrame(fptr,frame.nextFrame);
+  readFrameHeader(fptr,&frame,headerStart);
+  sum = fSHA1(fptr,frame.dataStart,frame.frameSize);
+  printf("FILE: %x\n", sum);
   int a = 5;
   int b = 4;
   printf("CMP %d\n", cmpBytes(&a,&b,sizeof(int)));
@@ -299,7 +367,7 @@ int main(int argc, char* argv[])  {
   //DIR *a = opendir("This PC/Tessie/Internal storage/Music/Music");
   //dp = readdir(dirp,)
   //closedir(a);
-  readMp3("Don'tTellMeBig.mp3");
+  readMp3("Don'tTellMe.mp3");
   
   
   //printf("%s", fbuffer);
