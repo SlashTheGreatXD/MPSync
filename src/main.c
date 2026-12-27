@@ -39,6 +39,7 @@ typedef struct  {
 
 }TAG;
 
+
 typedef struct  {
   int headerStart;
   int bitrate;
@@ -101,35 +102,47 @@ int cmpBytes(void* a, void* b, int bytes) {
   }
   return(1);
 }
+
+
 int findFrame(FILE*fptr, int start) {
+  int window = 6;
   int readData;
   uint8_t fileBuffer[KILOBYTE];
   fseek(fptr, start, SEEK_SET);
   readData = fread(fileBuffer, sizeof(uint8_t), KILOBYTE, fptr);
-  int i = 0;
-  while(TRUE) {
-    if(i + 2 >= KILOBYTE) {
-      i = 0;
-      int sub = 2;
-      fileBuffer[0] = fileBuffer[i];
-      if (i + 1 < fileBuffer[i]) {
-        sub = 2;
-        fileBuffer[0] = fileBuffer[i];
-        fileBuffer[0+1] = fileBuffer[i+1];
+  
+  for(int i = 0; i < 5 + KILOBYTE; i+=1) {
+    if(i + window + 1 >= KILOBYTE) {
+      int j = 0;
+      while (j + i < KILOBYTE)  {
+        fileBuffer[j] = fileBuffer[j + i];
+        j+=1;
       }
-      readData = fread(fileBuffer + sub, sizeof(uint8_t), KILOBYTE - sub, fptr);
+      i = 0;
+      readData = fread(fileBuffer + window + 1, sizeof(uint8_t), KILOBYTE - window, fptr); // 4163
     }
 
-    if (fileBuffer[i] == 0xFF) {
-      if((fileBuffer[i + 1] & 0b11110000) == 0b11110000) {
-        break;
-      }
+    if (fileBuffer[i] != 0xFF) {
+      continue;
     }
-    else  {
+    if((fileBuffer[i + 1] & 0b11110000) != 0b11110000) {
+        continue;
     }
-    i+=1;
+    if((fileBuffer[i + 1] & 0b00000110) == 0b00000110) {
+        continue;
+    }
+    if ((fileBuffer[i + 2] >> 2) & 0b00000011 == 0b00000011)  {
+      //printf("Badd Sample\n\n");
+      continue;
+    }
+    if ((fileBuffer[i + 2] >> 4) == 0b1111)  {
+      //printf("Badd BitRate\n\n");
+      continue;
+    }
+    return(ftell(fptr) - KILOBYTE + i);
   }
-  return(ftell(fptr) - KILOBYTE + i);
+
+  return(-1);
 }
 int readFrameHeader(FILE *fptr,FRAME *frame, int headerStart)  {
   uint8_t fileBuffer[KILOBYTE];
@@ -139,20 +152,7 @@ int readFrameHeader(FILE *fptr,FRAME *frame, int headerStart)  {
   //printf("\n[0] is: %x\n", fileBuffer[0]);
   //printf("[1] is: %x\n", fileBuffer[1]);
   //printf("[2] is: %x\n", fileBuffer[2]);
-  if ((fileBuffer[2] >> 2) & 0b00000011 == 0b00000011)  {
-    //printf("Badd Sample\n\n");
-    return(-1);
-  }
-  
-  if ((fileBuffer[2] >> 4) == 0b1111)  {
-    //printf("Badd BitRate\n\n");
-    return(-1);
-  }
 
-  if ((fileBuffer[1] >> 3) & 0b00000011 == 1)  {
-    //printf("Badd Version\n\n");
-    return(-1);
-  }
 
     //printf("Starts: %x\n", headerStart);
 
@@ -195,7 +195,6 @@ int readFrameHeader(FILE *fptr,FRAME *frame, int headerStart)  {
     int bitrateIndexL1[14] = {32,48,56,64,80,96,112,128,144,160,176,192,224,256};
     int bitrateIndex[14] = {8,16,24,32,40,48,56,64,80,96,112,128,144,160};
     //printf("V2 Used");
-    //TODO Confirm Version 2 correct;
     if (layer = l1)  {
       bitrate = bitrateIndexL1[(fileBuffer[2] >> 4) - 1];
       //32 + ((fileBuffer[1] >> 4) - 1) * 8;
@@ -231,7 +230,6 @@ int readFrameHeader(FILE *fptr,FRAME *frame, int headerStart)  {
   else  {
     frameSize = 144 * bitrate / sampleRate + padding;
   }
-  //printf("FrameSize: %d\n", frameSize);
   frame->frameSize = frameSize;
   frame->nextFrame = frameSize + FRAME_HEADER_SIZE + headerStart;
   return(0);
@@ -265,7 +263,7 @@ void readTag(FILE *fptr,TAG *tag, int headerStart) {
   int count = 0;
   if (tagName[0] == 'A' && tagName[1] == 'P' && tagName[2] == 'I' && tagName[3] == 'C')  {
     fseek(fptr, headerStart + ID3_HEADER_SIZE, SEEK_SET);
-    while( 1== 1)  {
+    while( TRUE)  {
       uint8_t i = 100;
       char a;
       a = 'a';
@@ -301,10 +299,12 @@ void readMp3(char *fileName)  {
   FILE *fptr;
   fptr = fopen(fileName,"rb");
   if (fptr == NULL) {
-        perror("Error opening file");
+        printf("Error opening file");
         return;
     }
+  
   int framePosition;
+  printf("Hi");
   char fbuffer[MP3_HEADER_SIZE + 1];
   fbuffer[MP3_HEADER_SIZE] = '\0';
   //fseek(fptr, 0, SEEK_SET);
@@ -313,6 +313,7 @@ void readMp3(char *fileName)  {
     printf("Is MP3\n");
   }
   else  {
+    printf("Not MP3\n");
     return;
   }
   fseek(fptr, -128, SEEK_END);
@@ -323,7 +324,7 @@ void readMp3(char *fileName)  {
   uint32_t sizeB = (uint8_t)fbuffer[7];// & (~0x80);
   uint32_t sizeC = (uint8_t)fbuffer[8];// & (~0x80);
   uint32_t sizeD = (uint8_t)fbuffer[9];// & (~0x80);
-  frameSize = sizeA << 21 | sizeB << 14 | sizeC << 7 | sizeD;
+  frameSize = sizeA << 24 | sizeB << 16 | sizeC << 8 | sizeD;
   printf("%d\n", frameSize);
   fseek(fptr, MP3_HEADER_SIZE, SEEK_SET);
 
@@ -336,11 +337,11 @@ void readMp3(char *fileName)  {
   TAG tag;
   uint64_t sum;
   //Read Tags
-  for(int i = 0; i < 12; i+=1)  {
+  for(int i = 0; i < 4; i+=1)  {
     //Read Next Tag
     readTag(fptr,&tag, headerStart);
     // Get Sum Check
-    sum = fSHA1(fptr,tag.dataStart,tag.frameSize);
+    sum = fSHA1(fptr,tag.dataStart, frameSize + MP3_HEADER_SIZE);
     fwrite(&(tag.name[0]),sizeof(char), 5, bFile);
     fwrite(&sum,sizeof(uint64_t), 1, bFile);
     printf("SUM IS \"%x\"",sum);
@@ -373,12 +374,12 @@ void readMp3(char *fileName)  {
 
   FRAME frame;
   
-  headerStart = findFrame(fptr,tag.nextTag);
+  headerStart = findFrame(fptr,frameSize + MP3_HEADER_SIZE);
   readFrameHeader(fptr,&frame,headerStart);
   int j = 0;
   while( TRUE)  {
     headerStart = findFrame(fptr,frame.nextFrame);
-    //printf(" "); // Program Seems to not work without this print statement 
+    printf(" "); // Program Seems to not work without this print statement 
     if (ftell(fptr) >= mp3End)  {
       printf("\n%d Packets found\n", j);
       break; 
@@ -386,7 +387,6 @@ void readMp3(char *fileName)  {
     int result = readFrameHeader(fptr,&frame,headerStart);
     if (result == 0)  {
       //printf("Frame Ends %x\n\n",frame.dataStart + frame.frameSize);
-      printf(" ");
       sum = fSHA1(fptr,frame.dataStart,frame.frameSize);
     }
     else  {
@@ -396,7 +396,7 @@ void readMp3(char *fileName)  {
     j +=1;
   }
 
-  printf("FILE: %x\n", sum);
+  printf("\nFILE: %x\n", sum);
   int a = 5;
   int b = 4;
   printf("CMP %d\n", cmpBytes(&a,&b,sizeof(int)));
@@ -410,7 +410,7 @@ int main(int argc, char* argv[])  {
   //DIR *a = opendir("This PC/Tessie/Internal storage/Music/Music");
   //dp = readdir(dirp,)
   //closedir(a);
-  readMp3("Don'tTellMeBIG.mp3");
+  readMp3("3AM.mp3");
   
   
   //printf("%s", fbuffer);
