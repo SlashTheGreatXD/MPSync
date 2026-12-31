@@ -281,26 +281,27 @@ void readMp3(char *fileName){
     }
   
   int framePosition;
-  //printf("Hi");
   char fbuffer[MP3_HEADER_SIZE + 1];
   fbuffer[MP3_HEADER_SIZE] = '\0';
   fread(fbuffer,sizeof(char),MP3_HEADER_SIZE,fptr);
+  bool hasTags;
+  int frameSize;
   if (fbuffer[0] == 'I' && fbuffer[1] == 'D' && fbuffer[2] == '3') {
-    printf("Is MP3\n");
+    hasTags = TRUE;
+    uint32_t sizeA = (uint8_t)fbuffer[6];
+    uint32_t sizeB = (uint8_t)fbuffer[7];
+    uint32_t sizeC = (uint8_t)fbuffer[8];
+    uint32_t sizeD = (uint8_t)fbuffer[9];
+    frameSize = sizeA << 24 | sizeB << 16 | sizeC << 8 | sizeD;
   }
   else  {
-    printf("Not MP3\n");
-    return;
+    frameSize = 0;
+    hasTags = FALSE;
   }
   fseek(fptr, -128, SEEK_END);
   int mp3End = ftell(fptr);
-  //printf("mp3END at %x\n", mp3End);
-  int frameSize;
-  uint32_t sizeA = (uint8_t)fbuffer[6];// & (~0x80);
-  uint32_t sizeB = (uint8_t)fbuffer[7];// & (~0x80);
-  uint32_t sizeC = (uint8_t)fbuffer[8];// & (~0x80);
-  uint32_t sizeD = (uint8_t)fbuffer[9];// & (~0x80);
-  frameSize = sizeA << 24 | sizeB << 16 | sizeC << 8 | sizeD;
+  
+
   fseek(fptr, MP3_HEADER_SIZE, SEEK_SET);
 
   
@@ -346,28 +347,27 @@ void readMp3(char *fileName){
   fwrite(fileName, sizeof(char), flength, bFile);
 
   //Read Tags
-
   TAG tag;
-  fseek(fptr, MP3_HEADER_SIZE, SEEK_SET);
-  headerStart = ftell(fptr);
-  for(int i = 0; i < 128; i+=1)  {
-    //Read Next Tag
-    readTag(fptr,&tag, headerStart);
-    if (tag.isTag == FALSE)  {
-      break;
+  if (hasTags) {
+    fseek(fptr, MP3_HEADER_SIZE, SEEK_SET);
+    headerStart = ftell(fptr);
+    for(int i = 0; i < 128; i+=1)  {
+      //Read Next Tag
+      readTag(fptr,&tag, headerStart);
+      if (tag.isTag == FALSE)  {
+        break;
+      }
+      // Get Sum Check
+      sum = fSHA1(fptr,tag.dataStart, frameSize + MP3_HEADER_SIZE);
+      fwrite(&(tag.name[0]),sizeof(char), 5, bFile);
+      fwrite(&sum,sizeof(uint64_t), 1, bFile);
+      //printf("SUM IS \"%x\"",sum);
+      
+      fputc('\n',bFile);
+      headerStart = tag.nextTag;
     }
-    // Get Sum Check
-    sum = fSHA1(fptr,tag.dataStart, frameSize + MP3_HEADER_SIZE);
-    fwrite(&(tag.name[0]),sizeof(char), 5, bFile);
-    fwrite(&sum,sizeof(uint64_t), 1, bFile);
-    //printf("SUM IS \"%x\"",sum);
-    
-    fputc('\n',bFile);
-    headerStart = tag.nextTag;
   }
-  fseek(bFile,0,SEEK_SET);
-  //char C[8] = "Hi Jack\0";
-  //fwrite(C, sizeof(char), 7, bFile);
+
   fclose(bFile);
 
 
@@ -388,11 +388,6 @@ void readMp3(char *fileName){
   fclose(img);
   printf("End is %x \n", tag.nextTag);
 }
-
-  
-  //int a = 5;
-  //int b = 4;
-  //printf("CMP %d\n", cmpBytes(&a,&b,sizeof(int)));
   
   fclose(fptr);
 
