@@ -68,6 +68,6 @@ int readFrameHeader(FILE *fptr,FRAME *frame, int headerStart);
 void readTag(FILE *fptr,TAG *tag, int headerStart);
 
 
-void readMp3(char *fileName);
+void readMp3(char *fileName, char *fileOutputDir);
 
 #endif

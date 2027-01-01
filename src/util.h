@@ -10,4 +10,17 @@ uint64_t fSHA1(FILE *fptr, int start, int length);
 int cmpBytes(void* a, void* b, int bytes);
 
 
+typedef struct  {
+  int realLength;
+  int length;
+  char *realData;
+  char *data;
+} STRING;
+
+void buildString(STRING *string, char *a);
+
+void breakString(STRING *string);
+
+//int strCmp(STRING *a, STRING *b);
+
 #endif

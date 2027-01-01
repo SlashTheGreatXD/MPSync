@@ -1,6 +1,9 @@
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 
+#define TRUE 1
+#define FALSE 0
 
 uint32_t rotateLeft(uint32_t a, uint32_t b) {
   uint32_t c = a << b;
@@ -44,4 +47,57 @@ int cmpBytes(void* a, void* b, int bytes) {
     i+=1;
   }
   return(1);
+}
+
+typedef struct  {
+  int realLength;
+  int length;
+  char *realData;
+  char *data;
+} STRING;
+
+void buildString(STRING *string, char *a)  {
+  int i = 0;
+  while( TRUE) {
+    if (a[i] == '\0') {
+      string->realLength = i + 1;
+      string->length = i;
+      string->realData = malloc(string->realLength);
+      string->data = string->realData;
+      break;
+
+    }
+    i+=1;
+  }
+  i = 0 ;
+  while( i < string->realLength)  {
+    string->data[i] = a[i];
+    i+=1;
+  }
+  return;
+}
+
+void breakString(STRING *string)  {
+  free(string->realData);
+  string->realData = NULL;
+  string->data = NULL;
+  string->length = -1;
+  string->realLength = -1;
+
+  return;
+}
+
+
+int strCmp(STRING *a, STRING *b)  {
+  int minLength;
+  if (a->length < b->length) {
+    minLength = a->length;
+  }
+  else  {minLength = b->length;}
+  for(int i = 0; i < minLength; i+=1) {
+    if (a->data[i] != b->data[i]) {
+      return(-1);
+    }
+  }
+  return 5;
 }

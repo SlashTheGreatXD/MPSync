@@ -253,7 +253,7 @@ void readTag(FILE *fptr,TAG *tag, int headerStart) {
 }
 
 
-void readMp3(char *fileName){
+void readMp3(char *fileName, char *fileOutputDir) {
   char fileExtention[] = ".mp3\0";
   int i = 0;
   while(fileName[i] != '\0')  {
@@ -306,7 +306,7 @@ void readMp3(char *fileName){
 
   
   int headerStart;
-  char name[64];
+  char name[256];
   uint64_t sum;
 
   FRAME frame;
@@ -339,7 +339,7 @@ void readMp3(char *fileName){
   printf("%x\n\n", frame.headerStart);
   //printf("\nFILE: %x\n", sum);
   //printf("\nTotalSize: %x\n", totalSize);
-  sprintf(name, "test/%x.mpSync",sum);
+  sprintf(name, "%s/%x.mpSync",fileOutputDir,sum);
   FILE *bFile = fopen(name,"wb");
   int flength = 0;
   while (fileName[flength] != '\0') {flength+=1;}
